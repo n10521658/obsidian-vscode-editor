@@ -1,9 +1,9 @@
 
-import { TextFileView, TFile, WorkspaceLeaf } from "obsidian";
+import { Notice, TextFileView, TFile, WorkspaceLeaf } from "obsidian";
 import { viewType } from "./common";
 import CodeFilesPlugin from "./main";
 import * as monaco from 'monaco-editor'
-import { getLanguage, getThemeColor, genEditorSettings } from "./ObsidianUtils";
+import { getLanguage, getThemeColor, genEditorSettings, hasSkippedTokenizationLine } from "./ObsidianUtils";
 import { parseCodeSubpath, isSymbolCapableExtension } from "./symbolResolver";
 import { revealCellElement } from "./xmlCells";
 
@@ -42,6 +42,14 @@ export class CodeEditorView extends TextFileView {
 		// const model = this.monacoEditor.getModel();
 		// monaco.editor.setModelLanguage(model, this.getLanguage());
 		await super.onLoadFile(file);
+
+		// Monaco's content hover says "Tokenization is skipped for long lines…"
+		// on every hover over a line at/above its tokenization limit. A sheet xml
+		// is one such line, so disable hover and report it once as a Notice.
+		if (hasSkippedTokenizationLine(this.monacoEditor)) {
+			this.monacoEditor.updateOptions({ hover: { enabled: false } });
+			new Notice("Tokenization is skipped for long lines for performance reasons.");
+		}
 
 		// [[file.cs#SomeSymbol]] links carry a subpath in ephemeral state —
 		// jump to the symbol once the file is loaded.

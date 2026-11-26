@@ -16,6 +16,24 @@ export function getThemeColor(themeColor: string): string {
     return theme;
 }
 
+/**
+ * Monaco skips tokenizing any line at or above `editor.maxTokenizationLineLength`
+ * (20 000 by default) and then puts "Tokenization is skipped for long lines…"
+ * in the content hover of that line. A minified sheet xml is a single line well
+ * past the limit, so every hover in the file would carry the message; callers
+ * disable hover and report it once instead.
+ */
+export const MAX_TOKENIZATION_LINE_LENGTH = 20000;
+
+export function hasSkippedTokenizationLine(editor: monaco.editor.IStandaloneCodeEditor): boolean {
+    const model = editor.getModel();
+    if (!model) return false;
+    for (let line = 1, count = model.getLineCount(); line <= count; line++) {
+        if (model.getLineLength(line) >= MAX_TOKENIZATION_LINE_LENGTH) return true;
+    }
+    return false;
+}
+
 export function genEditorSettings(setting: EditorSettings, language: string, minimap: boolean = true, wordwrap: boolean = false, overrides: monaco.editor.IStandaloneEditorConstructionOptions = {}) {
     let minimapFlag = setting.minimap;
     if (minimap === false) {
