@@ -5,6 +5,7 @@ import CodeFilesPlugin from "./main";
 import * as monaco from 'monaco-editor'
 import { getLanguage, getThemeColor, genEditorSettings } from "./ObsidianUtils";
 import { parseCodeSubpath, isSymbolCapableExtension } from "./symbolResolver";
+import { revealCellElement } from "./xmlCells";
 
 
 export class CodeEditorView extends TextFileView {
@@ -12,6 +13,7 @@ export class CodeEditorView extends TextFileView {
 	value = "";
 	monacoEditor: monaco.editor.IStandaloneCodeEditor;
 	private pendingSubpath: string | null = null;
+	private cellDecorations: monaco.editor.IEditorDecorationsCollection | null = null;
 
 
 	constructor(leaf: WorkspaceLeaf, private plugin: CodeFilesPlugin) {
@@ -61,9 +63,18 @@ export class CodeEditorView extends TextFileView {
 	private async revealPendingSymbol() {
 		if (!this.pendingSubpath || !this.monacoEditor || !this.file) return;
 		const extension = this.file.extension;
-		if (!isSymbolCapableExtension(extension)) return;
 		const { symbol, occurrence } = parseCodeSubpath(this.pendingSubpath);
 		if (!symbol) return;
+
+		// [[sheet1.xml#B7]] addresses a cell, not a code symbol. Sheet xml is a
+		// single line, so the jump is a scroll to the cell element.
+		if (extension.toLowerCase() === "xml") {
+			this.pendingSubpath = null;
+			this.revealXmlCell(symbol);
+			return;
+		}
+
+		if (!isSymbolCapableExtension(extension)) return;
 
 		const symbolRange = await this.plugin.symbolResolver.findSymbol(
 			this.monacoEditor.getValue(), extension, symbol, occurrence,
@@ -77,8 +88,20 @@ export class CodeEditorView extends TextFileView {
 		this.monacoEditor.focus();
 	}
 
+	/** Scrolls to and marks a `#A1` cell; no cell of that ref = stay at the top. */
+	private revealXmlCell(subpath: string) {
+		this.cellDecorations?.clear();
+		this.cellDecorations = null;
+		const decorations = revealCellElement(this.monacoEditor, this.monacoEditor.getValue(), subpath);
+		if (!decorations) return;
+		this.cellDecorations = decorations;
+		this.monacoEditor.focus();
+	}
+
 	async onUnloadFile(file: TFile) {
 		window.removeEventListener('keydown', this.keyHandle, true);
+		this.cellDecorations?.clear();
+		this.cellDecorations = null;
 		await super.onUnloadFile(file);
 		this.monacoEditor.dispose();
 	}

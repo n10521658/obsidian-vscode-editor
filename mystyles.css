@@ -61,3 +61,19 @@
     margin-left: 8px;
     font-size: var(--font-ui-smaller);
 }
+
+/* Cell jumped to by a [[sheet.xml#B7]] link (see src/xmlCells.ts). Monaco keeps
+   this decoration after the selection is lost, so the cell stays visible. It
+   renders one span per token, so only a background tint is safe here — per-span
+   borders/radii would box every token separately. */
+.vscode-editor-xml-cell-highlight{
+    background-color: var(--text-highlight-bg, rgba(255, 208, 0, 0.35));
+}
+
+/* The cached value of a highlighted cell (between <v> and </v>), made to stand
+   out from the rest of the cell's markup. Again one span per token, so text
+   styling only — no borders or padding. */
+.vscode-editor-xml-cell-value-highlight{
+    color: red;
+    font-weight: bold;
+}

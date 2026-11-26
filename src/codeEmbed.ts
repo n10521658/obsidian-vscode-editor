@@ -2,6 +2,7 @@ import { Component, TFile } from "obsidian";
 import CodeFilesPlugin from "./main";
 import { mountCodeEditor } from "./mountCodeEditor";
 import { isSymbolCapableExtension, parseCodeSubpath, SymbolRange } from "./symbolResolver";
+import { parseCellReferences } from "./xmlCells";
 
 /**
  * Registers a code-file embed creator for every extension the plugin manages,
@@ -61,6 +62,10 @@ class CodeFileEmbed extends Component {
 				content, this.file.extension, symbol, occurrence, this.plugin.settings.linkableSymbolKinds
 			);
 		}
+		// ![[sheet.xml#B7]] / ![[sheet.xml#A1:B3,C4]] is a cell link, not a
+		// symbol link — it is not an error that no code symbol was found for it.
+		const isXmlCellRef = this.file.extension.toLowerCase() === "xml"
+			&& parseCellReferences(symbol) !== null;
 
 		if (this.plugin.settings.showEmbedHeader) {
 			const headerEl = this.containerEl.createDiv({ cls: "vscode-editor-code-embed-header" });
@@ -75,7 +80,7 @@ class CodeFileEmbed extends Component {
 				evt.preventDefault();
 				this.plugin.app.workspace.openLinkText(this.ctx.linktext, this.ctx.sourcePath);
 			});
-			if (symbol && !symbolRange) {
+			if (symbol && !symbolRange && !isXmlCellRef) {
 				headerEl.createSpan({
 					cls: "vscode-editor-code-embed-warning",
 					text: isSymbolCapableExtension(this.file.extension)

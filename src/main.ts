@@ -13,6 +13,7 @@ import { SymbolResolver, parseCodeSubpath, isSymbolCapableExtension } from "./sy
 import { CodeFunctionSuggest } from "./functionSuggest";
 import { setupCanvasNarrowing, setupCanvasAddCodeFile, setupCanvasCardMenuButton } from "./canvasNarrow";
 import { FlowchartCommands, setupFlowchartMenus } from "./flowchartMenu";
+import { revealCellElement } from "./xmlCells";
 
 declare module "obsidian" {
 	interface Workspace {
@@ -148,7 +149,7 @@ export default class CodeFilesPlugin extends Plugin {
 
 			const node: Node = mutation[0].addedNodes[0];
 			const contentEl = createDiv();
-			new mountCodeEditor(
+			const preview = new mountCodeEditor(
 				contentEl,
 				this,
 				fileContent,
@@ -156,6 +157,11 @@ export default class CodeFilesPlugin extends Plugin {
 				false,
 				true
 			);
+			// [[sheet.xml#B7]] — a sheet xml is one line, so a preview of its start
+			// says nothing; show the linked cell once the popover has a size.
+			if (symbol && file.extension.toLowerCase() === "xml") {
+				requestAnimationFrame(() => revealCellElement(preview.monacoEditor, fileContent, symbol));
+			}
 
 			let w = 700;
 			let h = 500;

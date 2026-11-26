@@ -106,6 +106,16 @@ You can add a internal link to a code file in obsidian, and hovering the cursor 
 Code file will not appear  in file prompt list when intert Internal links. You need open `Detect all file extensions` setting.
 ![image.png](https://github.com/sunxvming/obsidian-vscode-editor/blob/main/img/20231103095138.png)
 
+### Cell links in worksheet XML
+
+When a workbook is unpacked into its OOXML package (`<Workbook>/xl/worksheets/sheet1.xml`), a
+link can address cells: `[[sheet1.xml#B7]]` opens the sheet xml scrolled to that cell's
+`<c r="B7">` element. A whole rectangle (`[[sheet1.xml#A1:B2]]`) or several addresses
+(`[[sheet1.xml#A1:A3,B1:B2,C4]]`) highlight every addressed cell, and each cached value between
+`<v>` and `</v>` is shown bold red. Refs are case-insensitive, and an address that is not in the
+file simply opens the file without a highlight. The same works in the hover preview. Requires
+`xml` to be one of the plugin's code file extensions.
+
 ## Canvas flowcharts
 
 This fork can generate [Obsidian Canvas](https://obsidian.md/canvas) flowcharts from your code
