@@ -3,6 +3,12 @@ import { ALL_SYMBOL_KINDS, SymbolKind } from "./symbolResolver";
 
 export interface EditorSettings {
 	extensions: string[];
+	/**
+	 * When true, skip `registerExtensions` at startup so Obsidian does not
+	 * pre-index every managed code/XML file in the vault. Files are resolved,
+	 * lazily registered, and opened in `CodeEditorView` on demand instead.
+	 */
+	onDemandIndexing: boolean;
 	folding: boolean;
 	lineNumbers: boolean;
 	wordWrap: boolean;
@@ -54,10 +60,25 @@ export interface EditorSettings {
 	 * each file's first path segment is its side.
 	 */
 	codeSides: string;
+	/**
+	 * Cells the experimental (cached-value) subflowchart links skip — one
+	 * rule per line over the cell's value, type and number format (syntax in
+	 * canvasWorkbookLinks.ts `parseCellFilter`). Default
+	 * text of the box the action opens; the box saves back here.
+	 */
+	experimentalLinkIgnoredValues: string;
+	/**
+	 * Default `width,height` (px) of the sync embeds that generated canvas edge
+	 * labels show (`![[…-edge-info.md#…{sync-embed:true,width:…,height:…}]]` —
+	 * "Generate flowcharts from workbooks" and the experimental subflowchart
+	 * links; see edgeInfo.ts). Default `480,480`.
+	 */
+	edgeLabelEmbedSize: string;
 }
 
 export const DEFAULT_SETTINGS: EditorSettings = {
 	extensions: ["ts", "js", "py", "css", "c", "cpp", "go", "rs", "java", "lua", "php", "cs", "tscn"],
+	onDemandIndexing: false,
 	folding: true,
 	lineNumbers: true,
 	wordWrap: true,
@@ -81,6 +102,8 @@ export const DEFAULT_SETTINGS: EditorSettings = {
 	pointerSubfolderDepth: 1,
 	pointerFileName: "{folder}.usages.md",
 	codeSides: "",
+	experimentalLinkIgnoredValues: "",
+	edgeLabelEmbedSize: "480,480",
 }
 
 

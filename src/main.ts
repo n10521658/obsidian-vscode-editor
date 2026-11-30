@@ -13,7 +13,10 @@ import { SymbolResolver, parseCodeSubpath, isSymbolCapableExtension } from "./sy
 import { CodeFunctionSuggest } from "./functionSuggest";
 import { setupCanvasNarrowing, setupCanvasAddCodeFile, setupCanvasCardMenuButton } from "./canvasNarrow";
 import { FlowchartCommands, setupFlowchartMenus } from "./flowchartMenu";
+import { setupSubflowchartLinksMenu } from "./canvasWorkbookLinks";
 import { revealCellElement } from "./xmlCells";
+import { UnindexedLinksManager } from "./unindexedLinks";
+import { looksLikeHiddenPath } from "./linkPath";
 
 declare module "obsidian" {
 	interface Workspace {
@@ -35,6 +38,8 @@ export default class CodeFilesPlugin extends Plugin {
 
 	flowchart: FlowchartCommands;
 
+	unindexedLinks: UnindexedLinksManager;
+
 	public hover: {
 		linkText: string;
 		sourcePath: string;
@@ -49,10 +54,13 @@ export default class CodeFilesPlugin extends Plugin {
 		await this.loadSettings();
 
 		this.symbolResolver = new SymbolResolver(this.app, this.manifest.dir ?? "");
+		this.unindexedLinks = new UnindexedLinksManager(this);
+		this.unindexedLinks.onload();
 		registerCodeEmbedCreators(this);
 		setupCanvasNarrowing(this);
 		setupCanvasAddCodeFile(this);
 		setupCanvasCardMenuButton(this);
+		setupSubflowchartLinksMenu(this);
 		this.flowchart = setupFlowchartMenus(this);
 
 		// Symbol suggestions for [[file.cs#… — moved to the front of the
@@ -71,13 +79,15 @@ export default class CodeFilesPlugin extends Plugin {
 
 		this.registerView(viewType, leaf => new CodeEditorView(leaf, this));
 
-		try {
-			this.registerExtensions(this.settings.extensions, viewType);
-		} catch (e) {
-			let exts = this.settings.extensions.join(", ")
-			new Notification(t("REGISTE_ERROR"), {
-				body: t("REGISTE_ERROR_DESC", e.message)
-			});
+		if (!this.settings.onDemandIndexing) {
+			try {
+				this.registerExtensions(this.settings.extensions, viewType);
+			} catch (e) {
+				let exts = this.settings.extensions.join(", ")
+				new Notification(t("REGISTE_ERROR"), {
+					body: t("REGISTE_ERROR_DESC", e.message)
+				});
+			}
 		}
 
 
@@ -131,11 +141,13 @@ export default class CodeFilesPlugin extends Plugin {
 			//@ts-ignore
 			if (mutation[0].addedNodes[0].className !== "popover hover-popover") return;
 			const { linkpath, symbol, occurrence } = parseCodeSubpath(this.hover.linkText);
-			const file = this.app.metadataCache.getFirstLinkpathDest(linkpath, this.hover.sourcePath);
+			let file = this.app.metadataCache.getFirstLinkpathDest(linkpath, this.hover.sourcePath);
+			if (!file) {
+				file = (await this.unindexedLinks.resolveAndEnsureFile(linkpath, this.hover.sourcePath))?.file ?? null;
+			}
 			if (!file) return;
 			// check file.extension in this.settings.extensions array
-			let valid = this.settings.extensions.includes(file.extension);
-			if (valid === false) return;
+			if (!this.unindexedLinks.isManagedExtension(file.extension)) return;
 			let fileContent = await this.app.vault.read(file);
 
 			if (symbol && isSymbolCapableExtension(file.extension)) {
@@ -208,6 +220,18 @@ export default class CodeFilesPlugin extends Plugin {
 			this.hover.linkText = linkText;
 			this.hover.sourcePath = sourcePath;
 			this.hover.event = event.event;
+
+			// In on-demand mode (or for dot-folder links), lazily register the
+			// hovered target before Obsidian's hover delay elapses so the
+			// popover resolves the TFile cleanly.
+			const { linkpath } = parseCodeSubpath(linkText);
+			if (
+				!this.app.metadataCache.getFirstLinkpathDest(linkpath, sourcePath) &&
+				(looksLikeHiddenPath(linkpath) ||
+					(this.settings.onDemandIndexing && this.unindexedLinks.looksLikeManagedLink(linkText)))
+			) {
+				void this.unindexedLinks.resolveAndEnsureFile(linkpath, sourcePath);
+			}
 		}));
 
 		this.observer.observe(document, { childList: true, subtree: true });

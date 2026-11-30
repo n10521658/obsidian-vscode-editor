@@ -4,6 +4,7 @@ import CodeFilesPlugin from "./main";
 import { FlowchartFile, FlowchartModel, toSnakeCase } from "./flowchartModel";
 import { SymbolInfo } from "./symbolResolver";
 import { stringifyCompact } from "./jsonCompact";
+import { isWorkbookManagedTag } from "./workbookTags";
 
 /**
  * Turns a FlowchartModel into `.canvas` files:
@@ -210,7 +211,9 @@ function isManagedTag(tag: string): boolean {
 		tag === TAG_SYMBOL ||
 		tag === TAG_CODEFILE ||
 		tag === TAG_SUBFOLDER ||
-		tag.startsWith(EDGE_TAG_PREFIX)
+		tag.startsWith(EDGE_TAG_PREFIX) ||
+		// Workbook sub-flowcharts (workbookFlowcharts.ts) share writeCanvas.
+		isWorkbookManagedTag(tag)
 	);
 }
 

@@ -1,4 +1,4 @@
-import { Component, TFile } from "obsidian";
+import { MarkdownRenderChild, TFile } from "obsidian";
 import CodeFilesPlugin from "./main";
 import { mountCodeEditor } from "./mountCodeEditor";
 import { isSymbolCapableExtension, parseCodeSubpath, SymbolRange } from "./symbolResolver";
@@ -32,23 +32,21 @@ export function registerCodeEmbedCreators(plugin: CodeFilesPlugin) {
 	});
 }
 
-class CodeFileEmbed extends Component {
+export class CodeFileEmbed extends MarkdownRenderChild {
 	private plugin: CodeFilesPlugin;
 	private ctx: any;
 	private file: TFile;
 	private subpath: string;
-	private containerEl: HTMLElement;
 	private editorEl: HTMLElement | null = null;
 	private mounted: mountCodeEditor | null = null;
 	private classObserver: MutationObserver | null = null;
 
 	constructor(plugin: CodeFilesPlugin, ctx: any, file: TFile, subpath: string) {
-		super();
+		super(ctx.containerEl);
 		this.plugin = plugin;
 		this.ctx = ctx;
 		this.file = file;
 		this.subpath = subpath ?? "";
-		this.containerEl = ctx.containerEl;
 		this.containerEl.addClass("file-embed", "vscode-editor-code-embed");
 	}
 

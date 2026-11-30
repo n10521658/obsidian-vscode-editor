@@ -90,6 +90,20 @@ export class CodeFilesSettingsTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				})).setClass("setting_ext");
 
+		new Setting(containerEl)
+			.setName('On-demand file indexing')
+			.setDesc(
+				'Do not register managed file extensions with Obsidian on startup, avoiding vault-wide indexing of large sets of XML or code files. ' +
+				'Linked, hovered, embedded, and opened files are resolved and opened in the editor on demand instead. ' +
+				'Requires reloading Obsidian to take full effect.'
+			)
+			.addToggle(toggle => toggle
+				.setValue(this.plugin.settings.onDemandIndexing)
+				.onChange(async (value) => {
+					this.plugin.settings.onDemandIndexing = value;
+					await this.plugin.saveSettings();
+				}));
+
 
 		new Setting(containerEl)
 			.setName(t('WORDWRAP'))
@@ -324,6 +338,42 @@ export class CodeFilesSettingsTab extends PluginSettingTab {
 					const parsed = Number(value);
 					if (!Number.isFinite(parsed) || parsed < 0) return;
 					this.plugin.settings.flowchartNodeSpacingY = parsed;
+					await this.plugin.saveSettings();
+				}));
+
+		containerEl.createEl('h2', { text: 'Workbook flowcharts' });
+
+		new Setting(containerEl)
+			.setName('Experimental link ignored values')
+			.setDesc(
+				'Default for the filter box "Generate subflowchart links ▸ Generate experimental subflowchart links…" opens ' +
+				'(the box saves back here). One rule per line; a cell is left out when any rule matches. Rules: a regex over ' +
+				'the cached value, whole-value match (`1`, `0|1`; `/total/i` for a partial match); `type:string|date` ' +
+				'(number, string, bool, date, formula, constant); `format:<regex>` over the number format code ' +
+				'(`format:/%/`, `format:@`); join terms with ` && `, negate one with `!` (`!type:number` keeps numbers only). ' +
+				'Use it for values that are everywhere (0, 1, headings) and drown out the real copy/pastes.',
+			)
+			.addTextArea(text => text
+				.setValue(this.plugin.settings.experimentalLinkIgnoredValues ?? "")
+				.setPlaceholder('0\n1\nTRUE|FALSE\n/^total/i')
+				.onChange(async (value) => {
+					this.plugin.settings.experimentalLinkIgnoredValues = value;
+					await this.plugin.saveSettings();
+				}))
+			.setClass("setting_ext");
+
+		new Setting(containerEl)
+			.setName('Edge label embed size')
+			.setDesc(
+				'Default width,height in pixels of the edge-info embeds that generated canvas edge labels show ' +
+				'("Generate flowcharts from workbooks" and the experimental subflowchart links). Applies to edges ' +
+				'written after the change; re-run the generator to resize existing ones. Default 480,480.',
+			)
+			.addText(text => text
+				.setPlaceholder('480,480')
+				.setValue(this.plugin.settings.edgeLabelEmbedSize ?? '480,480')
+				.onChange(async (value) => {
+					this.plugin.settings.edgeLabelEmbedSize = value.trim() || '480,480';
 					await this.plugin.saveSettings();
 				}));
 

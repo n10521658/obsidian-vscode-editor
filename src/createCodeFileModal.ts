@@ -60,22 +60,27 @@ export class CreateCodeFileModal extends Modal {
 	async complete() {
 		this.close();
 		const parent = (this.parent instanceof TFile ? this.parent.parent : this.parent) as TFolder;
-		const newPath = `${parent.path}/${this.fileName}.${this.fileExtension}`;
-		const existingFile = this.app.vault.getAbstractFileByPath(normalizePath(newPath));
+		const newPath = normalizePath(`${parent.path}/${this.fileName}.${this.fileExtension}`);
+		let existingFile = this.app.vault.getAbstractFileByPath(newPath);
+		if (!existingFile && this.plugin.settings.onDemandIndexing && (await this.app.vault.adapter.exists(newPath))) {
+			existingFile = await this.plugin.unindexedLinks.ensureFile(newPath);
+		}
 		if (existingFile && existingFile instanceof TFile) {
 			new Notice("File already exists");
-			const leaf = this.app.workspace.getLeaf(true);
-			leaf.openFile(existingFile as any);
+			await this.plugin.unindexedLinks.openFile(existingFile, undefined, true);
 			return;
 		}
 
-		const newFile = await this.app.vault.create(
-			newPath,
-			"",
-			{}
-		);
-		const leaf = this.app.workspace.getLeaf(true);
-		leaf.openFile(newFile);
+		let newFile: TFile | null = null;
+		if (this.plugin.settings.onDemandIndexing) {
+			await this.app.vault.adapter.write(newPath, "");
+			newFile = await this.plugin.unindexedLinks.ensureFile(newPath);
+		} else {
+			newFile = await this.app.vault.create(newPath, "", {});
+		}
+		if (newFile) {
+			await this.plugin.unindexedLinks.openFile(newFile, undefined, true);
+		}
 	}
 
 	onClose() {

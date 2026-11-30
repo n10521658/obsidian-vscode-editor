@@ -43,6 +43,15 @@ import {
 } from "./flowchartFlows";
 import { findCanvasNode } from "./canvasNarrow";
 import { isIgnoredFolderPath, parseIgnorePatterns } from "./folderIgnore";
+import { buildWorkbookModel, collectWorkbookPackages, containsWorkbookPackage } from "./workbookModel";
+import { WorkbookGenerateResult, generateWorkbookFlowcharts } from "./workbookFlowcharts";
+import {
+	SubflowchartsMissingError,
+	WorkbookPointerGranularity,
+	WorkbookPointerLocation,
+	WorkbookPointerResult,
+	generateWorkbookPointers,
+} from "./workbookPointers";
 
 /**
  * File-explorer + canvas-node context menus for the flowchart feature:
@@ -163,6 +172,21 @@ export interface FlowchartCommands {
 	 * "regenerate every root" step.
 	 */
 	regenerateAllPointers(): Promise<{ roots: { folder: string; granularity: PointerGranularity; result: PointerResult }[] } | null>;
+	/**
+	 * Expanded Excel workbooks under `folder` → sheet + workbook sub-flowcharts
+	 * under `<folder>/workbook-flowcharts/Subflowcharts` (see workbookFlowcharts.ts).
+	 */
+	generateWorkbookFlowcharts(folder: TFolder): Promise<WorkbookGenerateResult | null>;
+	/**
+	 * Workbook/sheet "read by" indexes for `folder` and its subfolders (see workbookPointers.ts),
+	 * written into the folders themselves or into their mirrors in the associated
+	 * Subflowcharts tree (`location`).
+	 */
+	generateWorkbookPointers(
+		folder: TFolder,
+		granularity?: WorkbookPointerGranularity,
+		location?: WorkbookPointerLocation,
+	): Promise<WorkbookPointerResult | null>;
 	/** True while a generate/regenerate job is running or queued (see runExclusive). */
 	isRunning(): boolean;
 	/** Resolves once no generate/regenerate job is running or queued. */
@@ -518,6 +542,89 @@ export function setupFlowchartMenus(plugin: CodeFilesPlugin): FlowchartCommands 
 			});
 		},
 
+		async generateWorkbookFlowcharts(folder) {
+			return runExclusive(async () => {
+				if (!requireAdvancedCanvas(plugin.app)) return null;
+				const count = collectWorkbookPackages(folder).length;
+				if (count === 0) {
+					new Notice(`vscode-editor: no expanded workbooks (folders with xl/workbook.xml) under ${folder.path}`);
+					return null;
+				}
+				const progress = new Notice(`vscode-editor: reading ${count} workbook(s)…`, 0);
+				let model;
+				try {
+					model = await buildWorkbookModel(plugin.app, folder, {
+						onProgress: (done, total) => progress.setMessage(`vscode-editor: reading workbooks… ${done}/${total}`),
+					});
+					progress.setMessage("vscode-editor: writing workbook sub-flowcharts…");
+					const result = await generateWorkbookFlowcharts(plugin, model);
+					commands.lastResult = result;
+					progress.hide();
+					new Notice(
+						`vscode-editor: generated ${result.canvasCount} workbook sub-flowcharts (${result.workbookCount} workbooks, ` +
+							`${result.sheetCount} sheets, ${result.edgeCount} sheet→sheet edges) under ${result.outBase}. ` +
+							`${result.crossWorkbookReads} cross-workbook read(s) are tagged — embed the canvases and use ` +
+							`"Generate subflowchart links" on a canvas to draw them.`,
+						15000,
+					);
+					const unresolved = Object.keys(result.unresolved).sort();
+					if (unresolved.length > 0) {
+						warnList(`vscode-editor: ${unresolved.length} linked workbook file(s) are not in the vault (reads not traced)`, unresolved, 15000);
+					}
+					if (result.prunedFiles.length > 0) {
+						warnList(`vscode-editor: ${result.prunedFiles.length} stale workbook canvas(es) moved to the trash`, result.prunedFiles, 10000);
+					}
+					if (result.staleFiles.length > 0) {
+						warnList(`vscode-editor: ${result.staleFiles.length} canvas(es) under the tree were not written by this run (NOT deleted)`, result.staleFiles, 0);
+					}
+					return result;
+				} finally {
+					progress.hide();
+				}
+			});
+		},
+
+		async generateWorkbookPointers(folder, granularity = "workbook", location = "subfolders") {
+			return runExclusive(async () => {
+				const progress = new Notice("vscode-editor: reading workbooks…", 0);
+				try {
+					let result: WorkbookPointerResult;
+					try {
+						result = await generateWorkbookPointers(
+							plugin,
+							folder,
+							granularity,
+							(done, total) => progress.setMessage(`vscode-editor: reading workbooks… ${done}/${total}`),
+							location,
+						);
+					} catch (e) {
+						if (!(e instanceof SubflowchartsMissingError)) throw e;
+						progress.hide();
+						new Notice(`vscode-editor: ${e.message} — run "Generate flowcharts from workbooks" first. Nothing was written.`, 10000);
+						commands.lastResult = { error: e.message, missing: e.missing };
+						return null;
+					}
+					commands.lastResult = result;
+					progress.hide();
+					if (result.written.length + result.unchanged.length === 0) {
+						new Notice(`vscode-editor: no expanded workbooks under ${folder.path} to index.`);
+					} else {
+						new Notice(
+							`vscode-editor: wrote ${result.written.length} workbook usage index(es) ` +
+								`(${result.unchanged.length} unchanged; ${result.workbookCount} workbooks, ${result.sheetCount} sheets). ` +
+								`Re-run after changes — never hand-edit.`,
+						);
+					}
+					if (result.removed.length > 0) {
+						warnList(`vscode-editor: moved ${result.removed.length} stale workbook index(es) to the trash`, result.removed, 10000);
+					}
+					return result;
+				} finally {
+					progress.hide();
+				}
+			});
+		},
+
 		isRunning() {
 			return running > 0;
 		},
@@ -547,6 +654,12 @@ export function setupFlowchartMenus(plugin: CodeFilesPlugin): FlowchartCommands 
 					plugin.settings.includeGeneratedCodeFiles,
 					parseIgnorePatterns(plugin.settings.ignoredFolders),
 				);
+				if (containsWorkbookPackage(file)) {
+					// The xml files there are workbook package parts, not code —
+					// the workbook items replace the code ones for them.
+					counts.delete("xml");
+					addWorkbookMenuItems(menu, file, commands);
+				}
 				addFolderMenuItems(plugin, menu, file, commands, counts);
 				addPointerMenuItem(plugin, menu, file, commands, counts);
 				const canvases = collectCanvasFiles(file);
@@ -686,6 +799,74 @@ function addFolderMenuItems(
 							.setTitle(`Generate flowcharts from code (${extLabel(ext)})`)
 							.onClick(() => void commands.generate(folder, [ext])),
 					);
+				}
+			},
+		);
+	});
+}
+
+/**
+ * Folder items for expanded Excel workbooks (workbookFlowcharts.ts /
+ * workbookPointers.ts): "Generate flowcharts from workbooks" and
+ * "Generate workbook pointers in… ▸ subfolders / associated subflowchart folder ▸
+ * Workbook / Sheet granularity".
+ */
+function addWorkbookMenuItems(menu: Menu, folder: TFolder, commands: FlowchartCommands): void {
+	menu.addItem((item) =>
+		item
+			.setTitle("Generate flowcharts from workbooks (sheet → workbook)")
+			.setIcon("workflow")
+			.onClick(() => void commands.generateWorkbookFlowcharts(folder)),
+	);
+	const locations: { location: WorkbookPointerLocation; title: string }[] = [
+		{ location: "subfolders", title: "subfolders" },
+		{ location: "subflowchart", title: "associated subflowchart folder" },
+	];
+	const granularities: { granularity: WorkbookPointerGranularity; title: string }[] = [
+		{ granularity: "workbook", title: "Workbook granularity" },
+		{ granularity: "sheet", title: "Sheet granularity" },
+	];
+	menu.addItem((item) => {
+		item.setTitle("Generate workbook pointers in…").setIcon("link");
+		withSubmenu(
+			item,
+			(sub) => {
+				for (const { location, title } of locations) {
+					sub.addItem((l) => {
+						l.setTitle(title).setIcon(location === "subfolders" ? "folder-tree" : "workflow");
+						withSubmenu(
+							l,
+							(g) => {
+								for (const { granularity, title: gTitle } of granularities) {
+									g.addItem((s) =>
+										s.setTitle(gTitle).setIcon("link").onClick(() => void commands.generateWorkbookPointers(folder, granularity, location)),
+									);
+								}
+							},
+							() => {
+								for (const { granularity } of granularities) {
+									sub.addItem((s) =>
+										s
+											.setTitle(`${title} (${granularity})`)
+											.setIcon("link")
+											.onClick(() => void commands.generateWorkbookPointers(folder, granularity, location)),
+									);
+								}
+							},
+						);
+					});
+				}
+			},
+			() => {
+				for (const { location, title } of locations) {
+					for (const { granularity } of granularities) {
+						menu.addItem((f) =>
+							f
+								.setTitle(`Generate workbook pointers in ${title} (${granularity})`)
+								.setIcon("link")
+								.onClick(() => void commands.generateWorkbookPointers(folder, granularity, location)),
+						);
+					}
 				}
 			},
 		);

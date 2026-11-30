@@ -1,6 +1,7 @@
 import { App, Menu, Notice, SuggestModal, TFile, prepareFuzzySearch, setIcon, setTooltip } from "obsidian";
 import CodeFilesPlugin from "./main";
 import { isSymbolCapableExtension, SymbolInfo } from "./symbolResolver";
+import { extensionOf, parentPath } from "./linkPath";
 
 /**
  * Adds "Narrow to symbol…" / "Show whole file" items to the canvas node's
@@ -108,6 +109,7 @@ function maybeInjectAddCodeFile(plugin: CodeFilesPlugin, menu: Menu, evt: MouseE
 
 function findCanvasForEvent(app: App, evt: MouseEvent): any {
 	let found: any = null;
+	let fallback: any = null;
 	app.workspace.iterateAllLeaves((leaf) => {
 		if (found) return;
 		const canvas = (leaf.view as any)?.canvas;
@@ -117,10 +119,12 @@ function findCanvasForEvent(app: App, evt: MouseEvent): any {
 			found = canvas;
 			return;
 		}
-		// …otherwise remember the first canvas as a fallback.
-		if (!found) found = canvas;
+		// …otherwise remember the first canvas as a fallback. (Kept separate:
+		// storing it in `found` stopped the search at the first canvas leaf,
+		// so with two canvases open the menu acted on the wrong one.)
+		if (!fallback) fallback = canvas;
 	});
-	return found;
+	return found ?? fallback;
 }
 
 /**
@@ -256,9 +260,17 @@ export function findCanvasNode(app: App, nodeEl: HTMLElement): any {
 	return found;
 }
 
-class CodeFileSuggestModal extends SuggestModal<TFile> {
+interface CodeFileEntry {
+	path: string;
+	name: string;
+	folder: string;
+	file?: TFile;
+}
+
+class CodeFileSuggestModal extends SuggestModal<CodeFileEntry> {
 	private plugin: CodeFilesPlugin;
 	private onChoose: (file: TFile) => void;
+	private cachedEntries: Promise<CodeFileEntry[]> | null = null;
 
 	constructor(plugin: CodeFilesPlugin, onChoose: (file: TFile) => void) {
 		super(plugin.app);
@@ -267,26 +279,90 @@ class CodeFileSuggestModal extends SuggestModal<TFile> {
 		this.setPlaceholder("Add code file from vault…");
 	}
 
-	getSuggestions(query: string): TFile[] {
-		const files = this.plugin.app.vault
-			.getFiles()
-			.filter((f) => this.plugin.settings.extensions.includes(f.extension))
-			.sort((a, b) => a.path.localeCompare(b.path));
-		if (!query) return files;
+	async getSuggestions(query: string): Promise<CodeFileEntry[]> {
+		const entries = await this.loadEntries();
+		if (!query) return entries.slice(0, 200);
 		const fuzzy = prepareFuzzySearch(query);
-		return files.filter((f) => fuzzy(f.name) || fuzzy(f.path));
+		const out: CodeFileEntry[] = [];
+		for (const entry of entries) {
+			if (fuzzy(entry.name) || fuzzy(entry.path)) {
+				out.push(entry);
+				if (out.length >= 200) break;
+			}
+		}
+		return out;
 	}
 
-	renderSuggestion(file: TFile, el: HTMLElement): void {
-		el.createSpan({ text: file.name });
+	renderSuggestion(entry: CodeFileEntry, el: HTMLElement): void {
+		el.createSpan({ text: entry.name });
 		el.createSpan({
 			cls: "vscode-editor-function-suggest-line",
-			text: file.parent?.path && file.parent.path !== "/" ? file.parent.path : "",
+			text: entry.folder,
 		});
 	}
 
-	onChooseSuggestion(file: TFile): void {
-		this.onChoose(file);
+	async onChooseSuggestion(entry: CodeFileEntry): Promise<void> {
+		const file =
+			entry.file ??
+			(await this.plugin.unindexedLinks.ensureFile(entry.path));
+		if (file) {
+			this.onChoose(file);
+		}
+	}
+
+	private loadEntries(): Promise<CodeFileEntry[]> {
+		if (!this.cachedEntries) {
+			this.cachedEntries = this.collectEntries();
+		}
+		return this.cachedEntries;
+	}
+
+	private async collectEntries(): Promise<CodeFileEntry[]> {
+		const byPath = new Map<string, CodeFileEntry>();
+		const addFile = (f: TFile) => {
+			if (!this.plugin.unindexedLinks.isManagedExtension(f.extension)) return;
+			byPath.set(f.path, {
+				path: f.path,
+				name: f.name,
+				folder: f.parent?.path && f.parent.path !== "/" ? f.parent.path : "",
+				file: f,
+			});
+		};
+
+		for (const f of this.plugin.app.vault.getFiles()) addFile(f);
+		for (const f of this.plugin.unindexedLinks.getIndexedFiles()) addFile(f);
+
+		if (this.plugin.settings.onDemandIndexing) {
+			const adapter = this.plugin.app.vault.adapter;
+			const queue: string[] = [""];
+			while (queue.length > 0) {
+				const dir = queue.pop()!;
+				let listing: { files: string[]; folders: string[] };
+				try {
+					listing = await adapter.list(dir);
+				} catch {
+					continue;
+				}
+				for (const filePath of listing.files) {
+					if (byPath.has(filePath)) continue;
+					const ext = extensionOf(filePath);
+					if (!this.plugin.unindexedLinks.isManagedExtension(ext)) continue;
+					const slash = filePath.lastIndexOf("/");
+					byPath.set(filePath, {
+						path: filePath,
+						name: slash < 0 ? filePath : filePath.slice(slash + 1),
+						folder: parentPath(filePath),
+					});
+				}
+				for (const sub of listing.folders) {
+					const name = sub.slice(sub.lastIndexOf("/") + 1);
+					if (name.startsWith(".") || name === "node_modules") continue;
+					queue.push(sub);
+				}
+			}
+		}
+
+		return Array.from(byPath.values()).sort((a, b) => a.path.localeCompare(b.path));
 	}
 }
 

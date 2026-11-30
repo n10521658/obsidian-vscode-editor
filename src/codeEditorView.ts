@@ -1,5 +1,5 @@
 
-import { Notice, TextFileView, TFile, WorkspaceLeaf } from "obsidian";
+import { Notice, TextFileView, TFile, ViewStateResult, WorkspaceLeaf } from "obsidian";
 import { viewType } from "./common";
 import CodeFilesPlugin from "./main";
 import * as monaco from 'monaco-editor'
@@ -27,9 +27,19 @@ export class CodeEditorView extends TextFileView {
 		await super.onOpen();
 	}
 
+	async setState(state: any, result: ViewStateResult): Promise<void> {
+		if (
+			typeof state?.file === "string" &&
+			!this.app.vault.getAbstractFileByPath(state.file)
+		) {
+			await this.plugin.unindexedLinks?.ensureFile(state.file);
+		}
+		await super.setState(state, result);
+	}
+
 	async onLoadFile(file: TFile) {
 
-		let setting = genEditorSettings(this.plugin.settings, this.file?.extension ?? "");
+		let setting = genEditorSettings(this.plugin.settings, this.file?.extension ?? file.extension ?? "");
 		this.monacoEditor = monaco.editor.create(this.contentEl, setting);
 
 		this.monacoEditor.onDidChangeModelContent(() => {

@@ -9,6 +9,7 @@ import {
 } from "obsidian";
 import CodeFilesPlugin from "./main";
 import { isSymbolCapableExtension, SymbolInfo } from "./symbolResolver";
+import { extensionOf, looksLikeHiddenPath } from "./linkPath";
 
 /**
  * Pops up a symbol list (functions, variables, enums, … per the linkable-symbol
@@ -38,9 +39,15 @@ export class CodeFunctionSuggest extends EditorSuggest<SymbolInfo> {
 		if (!match) return null;
 
 		const target = this.plugin.app.metadataCache.getFirstLinkpathDest(match[1], file.path);
-		if (!target) return null;
-		if (!isSymbolCapableExtension(target.extension)) return null;
-		if (!this.plugin.settings.extensions.includes(target.extension)) return null;
+		if (target) {
+			if (!isSymbolCapableExtension(target.extension)) return null;
+			if (!this.plugin.unindexedLinks.isManagedExtension(target.extension)) return null;
+		} else {
+			if (!this.plugin.settings.onDemandIndexing && !looksLikeHiddenPath(match[1])) return null;
+			const ext = extensionOf(match[1]);
+			if (!isSymbolCapableExtension(ext)) return null;
+			if (!this.plugin.unindexedLinks.isManagedExtension(ext)) return null;
+		}
 
 		const query = match[2];
 		return {
@@ -51,7 +58,7 @@ export class CodeFunctionSuggest extends EditorSuggest<SymbolInfo> {
 	}
 
 	async getSuggestions(ctx: EditorSuggestContext): Promise<SymbolInfo[]> {
-		const target = this.resolveTarget(ctx);
+		const target = await this.resolveTarget(ctx);
 		if (!target) return [];
 
 		let symbols: SymbolInfo[];
@@ -87,10 +94,12 @@ export class CodeFunctionSuggest extends EditorSuggest<SymbolInfo> {
 		this.close();
 	}
 
-	private resolveTarget(ctx: EditorSuggestContext): TFile | null {
+	private async resolveTarget(ctx: EditorSuggestContext): Promise<TFile | null> {
 		const before = ctx.editor.getLine(ctx.start.line).slice(0, ctx.start.ch);
 		const match = /(?:!)?\[\[([^\[\]#|]+)#$/.exec(before);
 		if (!match) return null;
-		return this.plugin.app.metadataCache.getFirstLinkpathDest(match[1], ctx.file.path);
+		const existing = this.plugin.app.metadataCache.getFirstLinkpathDest(match[1], ctx.file.path);
+		if (existing) return existing;
+		return (await this.plugin.unindexedLinks.resolveAndEnsureFile(match[1], ctx.file.path))?.file ?? null;
 	}
 }
